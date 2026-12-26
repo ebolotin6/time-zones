@@ -103,14 +103,14 @@ struct SkyBar: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                 // The date takes the end of the line the dot is not under; the time keeps clear of it.
-                let reserve: CGFloat = dated == nil ? 0 : 60, late = now > 0.5
+                let reserve: CGFloat = dated == nil ? 0 : 63, late = now > 0.5
                 Text(reading).font(.system(size: readingSize, weight: .semibold).monospacedDigit()).fixedSize()
                     .alignmentGuide(.leading) { size in
                         -min(max(dot - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
                     }
                     .offset(y: top - readingSize * 0.25) // a line of text starts a quarter of its size above its capitals
                 if let dated {
-                    Text(dated).font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.tertiary).fixedSize()
+                    Text(dated).font(.system(size: 9.5, weight: .bold).monospacedDigit()).foregroundStyle(.blue).fixedSize()
                         .frame(maxWidth: .infinity, alignment: late ? .leading : .trailing)
                         .offset(y: top - readingSize * 0.25 + (readingSize - 9.5) * 0.95) // on the time's baseline
                 }
@@ -169,8 +169,8 @@ struct CityRow: View {
                 // Beside a bar this line is full, so there the bar carries the date.
                 if style != .side {
                     Spacer(minLength: 4)
-                    Text(calendarDate(date, in: zone)).font(.system(size: style == .stacked ? 12 : 9.5).monospacedDigit())
-                        .foregroundStyle(.tertiary).fixedSize()
+                    Text(calendarDate(date, in: zone)).font(.system(size: style == .stacked ? 12 : 9.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.blue).fixedSize()
                 }
             }
         }
