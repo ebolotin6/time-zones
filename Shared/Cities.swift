@@ -17,6 +17,12 @@ struct City: Codable, Hashable, Identifiable {
     }
 }
 
+extension City {
+    init(_ place: Place) {
+        self.init(name: place.name, zone: place.zone, latitude: place.latitude, longitude: place.longitude)
+    }
+}
+
 struct Place: Hashable {
     let name: String
     let zone: String
@@ -25,10 +31,7 @@ struct Place: Hashable {
 }
 
 enum Cities {
-    static let defaults = ["New York", "London", "Tokyo", "Sydney"].map { name in
-        let place = all.first { $0.name == name }!
-        return City(name: name, zone: place.zone, latitude: place.latitude, longitude: place.longitude)
-    }
+    static let defaults = ["New York", "London", "Tokyo", "Sydney"].map { name in City(all.first { $0.name == name }!) }
 
     /// Big cities that macOS's own time-zone list does not name: zone, latitude, longitude.
     static let extra: [String: (zone: String, latitude: Double, longitude: Double)] = [
@@ -131,7 +134,7 @@ enum Cities {
         var places = extra.map { Place(name: $0.key, zone: $0.value.zone, latitude: $0.value.latitude, longitude: $0.value.longitude) }
         for id in TimeZone.knownTimeZoneIdentifiers where id.contains("/") {
             let name = id.split(separator: "/").last!.replacingOccurrences(of: "_", with: " ")
-            guard extra[name] == nil, !places.contains(where: { $0.name == name }) else { continue }
+            guard !places.contains(where: { $0.name == name }) else { continue }
             let at = coordinate(zone: id)
             places.append(Place(name: name, zone: id, latitude: at.latitude, longitude: at.longitude))
         }

@@ -26,7 +26,7 @@ struct Editor: View {
                         ForEach($cities) { $city in
                             HStack {
                                 TextField("Name", text: $city.name).textFieldStyle(.plain)
-                                Text(clock(context.date, city.timeZone)).foregroundStyle(.secondary).monospacedDigit()
+                                Text(context.date.formatted(Clock.short(city.timeZone))).foregroundStyle(.secondary).monospacedDigit()
                                 Button { moveUp(city) } label: {
                                     Image(systemName: "arrow.up.circle.fill").foregroundStyle(.secondary)
                                 }
@@ -47,7 +47,7 @@ struct Editor: View {
                                 HStack {
                                     Text(place.name)
                                     Spacer()
-                                    Text(clock(context.date, TimeZone(identifier: place.zone)!)).foregroundStyle(.secondary)
+                                    Text(context.date.formatted(Clock.short(TimeZone(identifier: place.zone)!))).foregroundStyle(.secondary)
                                 }
                                 .contentShape(Rectangle())
                             }
@@ -69,16 +69,12 @@ struct Editor: View {
     }
 
     private func add(_ place: Place) {
-        cities.append(City(name: place.name, zone: place.zone, latitude: place.latitude, longitude: place.longitude))
+        cities.append(City(place))
         query = ""
     }
 
     private func moveUp(_ city: City) {
         guard let index = cities.firstIndex(of: city), index > 0 else { return }
         cities.swapAt(index, index - 1)
-    }
-
-    private func clock(_ date: Date, _ zone: TimeZone) -> String {
-        date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
     }
 }

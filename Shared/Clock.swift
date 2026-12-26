@@ -9,6 +9,11 @@ enum Clock {
         return [now] + (1..<minutes).map { minute + Double($0) * 60 }
     }
 
+    /// "7:05 AM" as a city's own clock shows it.
+    static func short(_ zone: TimeZone) -> Date.FormatStyle {
+        Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone)
+    }
+
     /// "9 hours ahead", "2 hours behind", "5.5 hours ahead" or "same time", from a difference in seconds.
     static func difference(_ seconds: Int) -> String {
         guard seconds != 0 else { return "same time" }

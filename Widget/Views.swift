@@ -6,25 +6,28 @@ struct Entry: TimelineEntry {
     let cities: [City]
 }
 
-private func time(_ date: Date, in zone: TimeZone) -> String {
-    date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone))
-}
-
 /// The time with a smaller AM/PM, so the digits stand out.
 private func clock(_ date: Date, in zone: TimeZone, size: CGFloat) -> AttributedString {
-    var text = date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone).attributed)
+    var text = date.formatted(Clock.short(zone).attributed)
     for run in text.runs where run.dateField == .amPM {
         text[run.range].font = .system(size: size * 0.6, weight: .semibold)
     }
+    text.dateField = nil // the field tags have done their job; without them the stored text is two runs, not five
     return text
 }
 
-/// The hour for a mark under a bar: "6", or "6AM" with a small AM/PM.
-private func mark(_ date: Date, in zone: TimeZone, size: CGFloat, half: Bool) -> AttributedString {
-    let text = date.formatted(Date.FormatStyle(timeZone: zone).hour())
-    var suffix = AttributedString(half ? text.filter(\.isLetter) : "")
-    suffix.font = .system(size: size * 0.75, weight: .medium)
-    return AttributedString(text.filter(\.isNumber)) + suffix
+/// The hour for a mark under a bar: "6", or "6AM" with a small AM/PM. Built from the formatter's own fields,
+/// so it also holds in languages that do not write the hour as digits then letters.
+private func mark(_ date: Date, in zone: TimeZone, half: Bool) -> AttributedString {
+    let text = date.formatted(Date.FormatStyle(timeZone: zone).hour().attributed)
+    var label = AttributedString()
+    for run in text.runs where run.dateField == .hour || (half && run.dateField == .amPM) {
+        var part = AttributedString(text[run.range])
+        if run.dateField == .amPM { part.font = .system(size: SkyBar.label * 0.75, weight: .medium) }
+        part.dateField = nil
+        label.append(part)
+    }
+    return label
 }
 
 /// The date there as MM/DD/YYYY.
@@ -41,157 +44,226 @@ private func otherDay(_ date: Date, in zone: TimeZone) -> String? {
     return date.formatted(Date.FormatStyle(timeZone: zone).weekday(.abbreviated))
 }
 
+private extension ColorScheme {
+    /// Grey for the second-rank text. The system's grey is too pale for small type on a light widget.
+    var grey: AnyShapeStyle { self == .light ? AnyShapeStyle(.primary.opacity(0.62)) : AnyShapeStyle(.secondary) }
+}
+
+/// A city's date, bold and blue wherever it appears.
+private struct DateLabel: View {
+    static let small: CGFloat = 9.5
+
+    @Environment(\.colorScheme) private var scheme
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        // System blue is too pale for small type on a light widget.
+        Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
+            .foregroundStyle(scheme == .light ? Color(red: 0, green: 0.39, blue: 0.85) : .blue).fixedSize()
+    }
+}
+
+/// How far below and above the horizon the orange glow reaches, in degrees.
+/// Wider than real twilight so it shows on a bar this small.
+private let glowBelow = 12.0, glowAbove = 10.0
+
 /// The sky for the sun's height in degrees: dark blue night, an orange glow near the horizon, light blue day.
-private func sky(_ elevation: Double) -> Color {
-    let night = (0.13, 0.20, 0.46), glow = (0.98, 0.60, 0.26), day = (0.47, 0.76, 0.98)
+private func sky(_ elevation: Double, dark: Bool) -> Color {
+    // Night is lifted a little on a dark widget, or the ends of the bar sink into it.
+    let night = dark ? (0.20, 0.30, 0.64) : (0.13, 0.20, 0.46), glow = (0.98, 0.60, 0.26), day = (0.47, 0.76, 0.98)
     func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ t: Double) -> Color {
         Color(red: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t)
     }
-    // The glow is drawn wider than real twilight so it shows on a bar this small.
-    if elevation < Sun.horizon { return mix(night, glow, max(0, 1 - (Sun.horizon - elevation) / 12)) }
-    return mix(glow, day, min(1, (elevation - Sun.horizon) / 10))
+    if elevation < Sun.horizon { return mix(night, glow, max(0, 1 - (Sun.horizon - elevation) / glowBelow)) }
+    return mix(glow, day, min(1, (elevation - Sun.horizon) / glowAbove))
 }
 
 /// One city's day from midnight to midnight as sky colours. A white dot sits at that city's
 /// current time and carries it in words; a tick every two hours runs underneath.
 struct SkyBar: View {
-    let stops: [Gradient.Stop]
+    /// What holds all day for one city: the sun's height across the day, and the hour marks.
+    private struct Day {
+        let start: Date, length: TimeInterval
+        let sun: [(at: Double, elevation: Double)]
+        let marks: [(at: Double, label: AttributedString?)]
+    }
+
+    /// Every minute of a timeline asks for the same day again, so each day is worked out once.
+    private static var days: [String: Day] = [:]
+
+    static let label: CGFloat = 12, thick: CGFloat = 7, readingSize: CGFloat = 14 // label: the hours under the ticks
+    /// Half of "12AM", so that it can sit centred under each end of the bar.
+    private static let inset = label * 1.15
+    /// From the top of the time's capitals (a capital is 0.7 of its font's size) down to the bar,
+    /// and on down to the bottom of the hours.
+    private static let barTop = readingSize * 0.7 + 4, ink = barTop + thick + 5 + label * 0.7
+    /// The height the bar needs with its two lines of text.
+    static let height = ink + 5
+    /// The width at which five named hours fit side by side.
+    static let sideWidth = inset * 10
+
+    @Environment(\.colorScheme) private var scheme
+    private let day: Day
     let now: Double // 0 at the start of the city's day, 1 at its end
     let reading: String // the city's current time, shown over the dot
     let dated: String? // the city's date, where the row's text has no room for it
-    let marks: [(at: Double, label: AttributedString?)]
-    let wide: Bool // across the whole widget, with room to name every tick
 
-    private let label: CGFloat = 12, thick: CGFloat = 7, readingSize: CGFloat = 14 // label: the hours under the ticks
-    /// Top of the time's capitals to the bottom of the hour labels (a capital is 0.7 of its font size).
-    private var ink: CGFloat { readingSize * 0.7 + 4 + thick + 7 + label * 0.7 }
-    /// The height the bar needs with its two lines of text.
-    var height: CGFloat { ink + 5 }
-
-    init(city: City, date: Date, wide: Bool) {
-        self.wide = wide
+    /// `wide`: across the whole widget, with room to name every tick.
+    init(city: City, date: Date, reading: String, dated: String?, wide: Bool) {
+        self.reading = reading
+        self.dated = dated
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = city.timeZone
-        let day = calendar.dateInterval(of: .day, for: date)!, place = city.coordinate
-        let heights = (0...48).map {
-            Sun.elevation(at: day.start + day.duration * Double($0) / 48, latitude: place.latitude, longitude: place.longitude)
+        let interval = calendar.dateInterval(of: .day, for: date)!, place = city.coordinate
+        let key = "\(city.zone) \(place.latitude) \(place.longitude) \(interval.start.timeIntervalSince1970) \(wide)"
+        if let known = Self.days[key] {
+            day = known
+        } else {
+            let heights = (0...48).map {
+                Sun.elevation(at: interval.start + interval.duration * Double($0) / 48, latitude: place.latitude, longitude: place.longitude)
+            }
+            // Full night is one colour and so is full day: a stop between two like itself adds nothing but stored bytes.
+            func flat(_ step: Int) -> Int { heights[step] < Sun.horizon - glowBelow ? -1 : heights[step] > Sun.horizon + glowAbove ? 1 : 0 }
+            let sun = (0...48).filter { $0 == 0 || $0 == 48 || flat($0) == 0 || flat($0 - 1) != flat($0) || flat($0 + 1) != flat($0) }
+                .map { (at: Double($0) / 48, elevation: heights[$0]) }
+            // Marks sit at real clock hours, so they stay right on days when the clocks change; the words follow the 12/24-hour setting.
+            let marks = stride(from: 0, through: 24, by: 2).map { hour in
+                let moment = hour == 24 ? interval.end : calendar.date(bySettingHour: hour, minute: 0, second: 0, of: interval.start) ?? interval.start
+                // Beside the text there is room to name only every third tick at a readable size; those all say AM or PM.
+                let named = wide || hour % 6 == 0
+                return (at: moment.timeIntervalSince(interval.start) / interval.duration,
+                        label: named ? mark(moment, in: city.timeZone, half: !wide || hour % 12 == 0) : nil)
+            }
+            day = Day(start: interval.start, length: interval.duration, sun: sun, marks: marks)
+            if Self.days.count > 64 { Self.days.removeAll() } // yesterday's days are never asked for again
+            Self.days[key] = day
         }
-        // Full night is one colour and so is full day: a stop between two like itself adds nothing but stored bytes.
-        func flat(_ step: Int) -> Int { heights[step] < Sun.horizon - 12 ? -1 : heights[step] > Sun.horizon + 10 ? 1 : 0 }
-        stops = (0...48).filter { $0 == 0 || $0 == 48 || flat($0) == 0 || flat($0 - 1) != flat($0) || flat($0 + 1) != flat($0) }
-            .map { Gradient.Stop(color: sky(heights[$0]), location: Double($0) / 48) }
-        now = date.timeIntervalSince(day.start) / day.duration
-        reading = time(date, in: city.timeZone)
-        dated = wide ? nil : calendarDate(date, in: city.timeZone)
-        // Marks sit at real clock hours, so they stay right on days when the clocks change; the words follow the 12/24-hour setting.
-        marks = stride(from: 0, through: 24, by: 2).map { hour in
-            let moment = hour == 24 ? day.end : calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day.start) ?? day.start
-            // Beside the text there is room to name only every third tick at a readable size; those all say AM or PM.
-            let named = wide || hour % 6 == 0
-            return (moment.timeIntervalSince(day.start) / day.duration,
-                    named ? mark(moment, in: city.timeZone, size: 12, half: !wide || hour % 12 == 0) : nil)
-        }
+        now = date.timeIntervalSince(day.start) / day.length
     }
 
     var body: some View {
         GeometryReader { box in
-            let inset = label * 1.15 // half of "12AM", so it can sit centred under each end
-            let width = box.size.width, bar = width - inset * 2
-            let top = (box.size.height - ink) / 2
-            let middle = top + readingSize * 0.7 + 4 + thick / 2, dot = inset + now * bar
+            let width = box.size.width, bar = width - Self.inset * 2, dark = scheme == .dark
+            let top = (box.size.height - Self.ink) / 2 // of the time's capitals
+            let line = top - Self.readingSize * 0.25 // a line of text starts a quarter of its size above its capitals
+            let middle = top + Self.barTop + Self.thick / 2, under = middle + Self.thick / 2
+            let x = { (at: Double) in Self.inset + at * bar }
             // The city's time rides above the dot and stops at the edges instead of running off.
             ZStack(alignment: .topLeading) {
                 Color.clear
-                // The date takes the end of the line the dot is not under; the time keeps clear of it.
+                // The date takes the end of the line the dot is not under; the time keeps clear of its width and a gap.
                 let reserve: CGFloat = dated == nil ? 0 : 63, late = now > 0.5
-                Text(reading).font(.system(size: readingSize, weight: .semibold).monospacedDigit()).fixedSize()
+                Text(reading).font(.system(size: Self.readingSize, weight: .semibold).monospacedDigit()).fixedSize()
                     .alignmentGuide(.leading) { size in
-                        -min(max(dot - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
+                        -min(max(x(now) - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
                     }
-                    .offset(y: top - readingSize * 0.25) // a line of text starts a quarter of its size above its capitals
+                    .offset(y: line)
                 if let dated {
-                    Text(dated).font(.system(size: 9.5, weight: .bold).monospacedDigit()).foregroundStyle(.blue).fixedSize()
+                    DateLabel(text: dated, size: DateLabel.small)
                         .frame(maxWidth: .infinity, alignment: late ? .leading : .trailing)
-                        .offset(y: top - readingSize * 0.25 + (readingSize - 9.5) * 0.95) // on the time's baseline
+                        .offset(y: line + (Self.readingSize - DateLabel.small) * 0.95) // on the time's baseline
                 }
             }
-            Capsule().fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
-                .overlay(Capsule().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
-                .frame(width: bar, height: thick).position(x: width / 2, y: middle)
-            Circle().fill(.white).overlay(Circle().stroke(.black.opacity(0.6), lineWidth: 1.5))
-                .frame(width: thick + 5, height: thick + 5).position(x: dot, y: middle)
+            Capsule()
+                .fill(LinearGradient(stops: day.sun.map { Gradient.Stop(color: sky($0.elevation, dark: dark), location: $0.at) },
+                                     startPoint: .leading, endPoint: .trailing))
+                .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.4 : 0.18), lineWidth: 0.5))
+                .frame(width: bar, height: Self.thick).position(x: width / 2, y: middle)
+            Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
+                .frame(width: Self.thick + 5, height: Self.thick + 5).position(x: x(now), y: middle)
             Path { ticks in
-                for mark in marks { ticks.addRect(CGRect(x: inset + mark.at * bar - 0.5, y: middle + thick / 2 + 1, width: 1, height: mark.label == nil ? 2 : 4)) }
+                for mark in day.marks { ticks.addRect(CGRect(x: x(mark.at) - 0.5, y: under + 1, width: 1, height: mark.label == nil ? 2 : 3)) }
             }
-            .fill(.secondary)
-            ForEach(marks.indices, id: \.self) { index in
-                if let name = marks[index].label {
-                    Text(name).font(.system(size: label, weight: .medium)).foregroundStyle(.secondary).fixedSize()
-                        .position(x: inset + marks[index].at * bar, y: middle + thick / 2 + 7 + label * 0.36)
+            .fill(scheme.grey)
+            ForEach(day.marks.indices, id: \.self) { index in
+                if let name = day.marks[index].label {
+                    Text(name).font(.system(size: Self.label, weight: .medium)).foregroundStyle(scheme.grey).fixedSize()
+                        .position(x: x(day.marks[index].at), y: under + 5 + Self.label * 0.36)
                 }
             }
         }
-        .accessibilityHidden(true)
     }
 }
 
 struct CityRow: View {
-    enum Style { case compact, side, stacked } // small widget; bar beside the text; bar under the text
+    /// The small widget; the bar beside the text; the bar under the text.
+    enum Style {
+        case compact, side, stacked
 
+        /// Type sizes, and the most height a row takes. Names and times are the largest at which "Los Angeles"
+        /// and "12:50 PM" fit side by side; next to a bar the time gives room to the bar's own time.
+        /// Beside a bar the second line is full, so there the bar carries the date.
+        var sizes: (name: CGFloat, time: CGFloat, detail: CGFloat, date: CGFloat?, row: CGFloat) {
+            switch self {
+            case .compact: (15.5, 15.5 * 1.1, 12, DateLabel.small, 76)
+            case .side: (20, 20 * 0.95, 12, nil, 56)
+            case .stacked: (24, 24 * 0.95, 14, 12, 104)
+            }
+        }
+    }
+
+    /// The least height at which the bar fits under the text.
+    static let stackedHeight: CGFloat = 81
+
+    @Environment(\.colorScheme) private var scheme
     let city: City
     let date: Date
     let style: Style
 
     var body: some View {
-        let zone = city.timeZone, place = city.coordinate, day = otherDay(date, in: zone)
+        let zone = city.timeZone, place = city.coordinate, sizes = style.sizes
+        let now = date.formatted(Clock.short(zone)), day = calendarDate(date, in: zone), weekday = otherDay(date, in: zone)
         let ahead = Clock.difference(zone.secondsFromGMT(for: date) - TimeZone.current.secondsFromGMT(for: date))
         let sun = Sun.next(after: date, latitude: place.latitude, longitude: place.longitude)
-            .map { "\($0.rises ? "sunrise" : "sunset") \(time($0.date, in: zone))" }
-        // The largest sizes at which "Los Angeles" and "12:50 PM" still fit side by side in each layout.
-        let size: CGFloat = style == .compact ? 15.5 : style == .side ? 20 : 24
-        // The small widget has no room for the sunrise; its second line ends with the date, which also tells the day.
-        let big = style == .compact ? size * 1.1 : size * 0.95 // beside a bar the time gives room to the bar's own time
+            .map { "\($0.rises ? "sunrise" : "sunset") \($0.date.formatted(Clock.short(zone)))" }
+        // The small widget has no room for the sunrise, nor for the weekday, which its date tells anyway.
         let detail = (style == .compact ? [ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
         let text = VStack(alignment: .leading, spacing: -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(city.name).font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
+                Text(city.name).font(.system(size: sizes.name, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
                 Spacer(minLength: 5)
-                if let day, style != .compact {
-                    Text(day).font(.system(size: big * 0.72, weight: .semibold)).foregroundStyle(.secondary)
+                if let weekday, style != .compact {
+                    Text(weekday).font(.system(size: sizes.time * 0.72, weight: .semibold)).foregroundStyle(scheme.grey)
                         .fixedSize().layoutPriority(1).padding(.trailing, 5)
                 }
-                Text(clock(date, in: zone, size: big))
-                    .font(.system(size: big, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
+                Text(clock(date, in: zone, size: sizes.time))
+                    .font(.system(size: sizes.time, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
             }
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(detail).font(.system(size: style == .stacked ? 14 : 12)).foregroundStyle(.secondary)
+                Text(detail).font(.system(size: sizes.detail)).foregroundStyle(scheme.grey)
                     .lineLimit(1).minimumScaleFactor(0.7)
-                // Beside a bar this line is full, so there the bar carries the date.
-                if style != .side {
+                if let size = sizes.date {
                     Spacer(minLength: 4)
-                    Text(calendarDate(date, in: zone)).font(.system(size: style == .stacked ? 12 : 9.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.blue).fixedSize()
+                    DateLabel(text: day, size: size)
                 }
             }
         }
         Group {
             switch style {
-            case .compact: text
-            case .side:
-                HStack(spacing: 8) {
+            case .compact:
+                // One or two cities leave the small widget room for the bar too.
+                ViewThatFits(in: .vertical) {
+                    VStack(spacing: 2) {
+                        text
+                        SkyBar(city: city, date: date, reading: now, dated: nil, wide: false).frame(height: SkyBar.height)
+                    }
                     text
-                    SkyBar(city: city, date: date, wide: false).frame(width: 138)
+                }
+            case .side:
+                HStack(spacing: 6) {
+                    text
+                    SkyBar(city: city, date: date, reading: now, dated: day, wide: false).frame(width: SkyBar.sideWidth)
                 }
             case .stacked:
                 VStack(spacing: -1) {
                     text
-                    let bar = SkyBar(city: city, date: date, wide: true)
-                    bar.frame(height: bar.height)
+                    SkyBar(city: city, date: date, reading: now, dated: nil, wide: true).frame(height: SkyBar.height)
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([city.name, time(date, in: zone), day, calendarDate(date, in: zone), ahead, sun].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([city.name, now, weekday, day, ahead, sun].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -200,22 +272,25 @@ struct WidgetView: View {
     let family: WidgetFamily
 
     var body: some View {
-        let small = family == .systemSmall, large = family == .systemLarge
+        let small = family == .systemSmall
         // No more cities than can keep every label: a bar without its marks explains nothing.
-        let cities = Array(entry.cities.prefix(large ? 8 : 4))
+        let cities = Array(entry.cities.prefix(family == .systemLarge ? 8 : 4))
         if cities.isEmpty {
             Text("Click to add cities").font(.callout).foregroundStyle(.secondary)
         } else {
             GeometryReader { box in
-                let row = box.size.height / Double(cities.count)
+                let share = box.size.height / Double(cities.count)
+                // The bar goes under the text wherever a row is tall enough for it.
+                let style: CityRow.Style = small ? .compact : share >= CityRow.stackedHeight ? .stacked : .side
                 VStack(spacing: 0) {
                     ForEach(cities) { city in
-                        CityRow(city: city, date: entry.date, style: small ? .compact : large && cities.count <= 4 ? .stacked : .side)
-                            .frame(height: row)
+                        // A few cities keep together in the middle instead of spreading over the whole widget.
+                        CityRow(city: city, date: entry.date, style: style).frame(height: min(share, style.sizes.row))
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, small ? 11 : 10).padding(.vertical, small ? 8 : 4)
+            .padding(.horizontal, small ? 8 : 10).padding(.vertical, small ? 8 : 6)
         }
     }
 }
