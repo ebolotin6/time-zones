@@ -58,6 +58,7 @@ struct SkyBar: View {
     let stops: [Gradient.Stop]
     let now: Double // 0 at the start of the city's day, 1 at its end
     let reading: String // the city's current time, shown over the dot
+    let dated: String? // the city's date, where the row's text has no room for it
     let marks: [(at: Double, label: AttributedString?)]
     let wide: Bool // across the whole widget, with room to name every tick
 
@@ -81,6 +82,7 @@ struct SkyBar: View {
             .map { Gradient.Stop(color: sky(heights[$0]), location: Double($0) / 48) }
         now = date.timeIntervalSince(day.start) / day.duration
         reading = time(date, in: city.timeZone)
+        dated = wide ? nil : calendarDate(date, in: city.timeZone)
         // Marks sit at real clock hours, so they stay right on days when the clocks change; the words follow the 12/24-hour setting.
         marks = stride(from: 0, through: 24, by: 2).map { hour in
             let moment = hour == 24 ? day.end : calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day.start) ?? day.start
@@ -100,9 +102,18 @@ struct SkyBar: View {
             // The city's time rides above the dot and stops at the edges instead of running off.
             ZStack(alignment: .topLeading) {
                 Color.clear
+                // The date takes the end of the line the dot is not under; the time keeps clear of it.
+                let reserve: CGFloat = dated == nil ? 0 : 60, late = now > 0.5
                 Text(reading).font(.system(size: readingSize, weight: .semibold).monospacedDigit()).fixedSize()
-                    .alignmentGuide(.leading) { size in -min(max(dot - size.width / 2, 0), width - size.width) }
+                    .alignmentGuide(.leading) { size in
+                        -min(max(dot - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
+                    }
                     .offset(y: top - readingSize * 0.25) // a line of text starts a quarter of its size above its capitals
+                if let dated {
+                    Text(dated).font(.system(size: 9.5).monospacedDigit()).foregroundStyle(.tertiary).fixedSize()
+                        .frame(maxWidth: .infinity, alignment: late ? .leading : .trailing)
+                        .offset(y: top - readingSize * 0.25 + (readingSize - 9.5) * 0.95) // on the time's baseline
+                }
             }
             Capsule().fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
                 .overlay(Capsule().strokeBorder(.primary.opacity(0.18), lineWidth: 0.5))
@@ -138,9 +149,9 @@ struct CityRow: View {
             .map { "\($0.rises ? "sunrise" : "sunset") \(time($0.date, in: zone))" }
         // The largest sizes at which "Los Angeles" and "12:50 PM" still fit side by side in each layout.
         let size: CGFloat = style == .compact ? 15.5 : style == .side ? 20 : 24
-        // The small widget has no room for the sunrise, so its second line carries the weekday instead.
+        // The small widget has no room for the sunrise; its second line ends with the date, which also tells the day.
         let big = style == .compact ? size * 1.1 : size * 0.95 // beside a bar the time gives room to the bar's own time
-        let detail = (style == .compact ? [day, ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
+        let detail = (style == .compact ? [ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
         let text = VStack(alignment: .leading, spacing: -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(city.name).font(.system(size: size, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
@@ -152,14 +163,14 @@ struct CityRow: View {
                 Text(clock(date, in: zone, size: big))
                     .font(.system(size: big, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(detail).font(.system(size: style == .stacked ? 14 : 12)).foregroundStyle(.secondary)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                // Only the rows with the bar underneath have room for the date.
-                if style == .stacked {
-                    Spacer(minLength: 0)
-                    Text(calendarDate(date, in: zone)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.tertiary)
-                        .fixedSize()
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                // Beside a bar this line is full, so there the bar carries the date.
+                if style != .side {
+                    Spacer(minLength: 4)
+                    Text(calendarDate(date, in: zone)).font(.system(size: style == .stacked ? 12 : 9.5).monospacedDigit())
+                        .foregroundStyle(.tertiary).fixedSize()
                 }
             }
         }
@@ -180,7 +191,7 @@ struct CityRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([city.name, time(date, in: zone), day, style == .stacked ? calendarDate(date, in: zone) : nil, ahead, sun].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([city.name, time(date, in: zone), day, calendarDate(date, in: zone), ahead, sun].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
