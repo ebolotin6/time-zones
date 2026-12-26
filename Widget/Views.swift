@@ -191,7 +191,7 @@ struct CityRow: View {
     enum Style {
         case compact, side, stacked
 
-        /// Type sizes, and the most height a row takes. Names and times are the largest at which "Los Angeles"
+        /// Type sizes, and the most height a row takes. Names and times are the largest at which "Johannesburg"
         /// and "12:50 PM" fit side by side; next to a bar the time gives room to the bar's own time.
         /// Beside a bar the second line is full, so there the bar carries the date.
         var sizes: (name: CGFloat, time: CGFloat, detail: CGFloat, date: CGFloat?, row: CGFloat) {

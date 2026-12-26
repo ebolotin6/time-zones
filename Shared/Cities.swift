@@ -3,7 +3,7 @@ import Foundation
 struct City: Codable, Hashable, Identifiable {
     var id = UUID()
     var name: String
-    var zone: String // IANA identifier, e.g. "Europe/Moscow"
+    var zone: String // IANA identifier, e.g. "Europe/London"
     var latitude: Double? // missing in cities saved before the sky bar existed
     var longitude: Double?
 
