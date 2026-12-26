@@ -36,13 +36,6 @@ private func calendarDate(_ date: Date, in zone: TimeZone) -> String {
                                             timeZone: zone, calendar: Calendar(identifier: .gregorian)))
 }
 
-/// The weekday there, when it is not the same day as here.
-private func otherDay(_ date: Date, in zone: TimeZone) -> String? {
-    var there = Calendar.current
-    there.timeZone = zone
-    guard there.component(.day, from: date) != Calendar.current.component(.day, from: date) else { return nil }
-    return date.formatted(Date.FormatStyle(timeZone: zone).weekday(.abbreviated))
-}
 
 private extension ColorScheme {
     /// Grey for the second-rank text. The system's grey is too pale for small type on a light widget.
@@ -168,9 +161,9 @@ struct SkyBar: View {
             Capsule()
                 .fill(LinearGradient(stops: day.sun.map { Gradient.Stop(color: sky($0.elevation, dark: dark), location: $0.at) },
                                      startPoint: .leading, endPoint: .trailing))
-                .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.4 : 0.18), lineWidth: 0.5))
+                .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.4 : 0), lineWidth: 0.5)) // only the dark widget needs an edge
                 .frame(width: bar, height: Self.thick).position(x: width / 2, y: middle)
-            Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
+            Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1))
                 .frame(width: Self.thick + 5, height: Self.thick + 5).position(x: x(now), y: middle)
             Path { ticks in
                 for mark in day.marks { ticks.addRect(CGRect(x: x(mark.at) - 0.5, y: under + 1, width: 1, height: mark.label == nil ? 2 : 3)) }
@@ -213,20 +206,16 @@ struct CityRow: View {
 
     var body: some View {
         let zone = city.timeZone, place = city.coordinate, sizes = style.sizes
-        let now = date.formatted(Clock.short(zone)), day = calendarDate(date, in: zone), weekday = otherDay(date, in: zone)
+        let now = date.formatted(Clock.short(zone)), day = calendarDate(date, in: zone), weekday = date.formatted(Date.FormatStyle(timeZone: zone).weekday(.abbreviated))
         let ahead = Clock.difference(zone.secondsFromGMT(for: date) - TimeZone.current.secondsFromGMT(for: date))
         let sun = Sun.next(after: date, latitude: place.latitude, longitude: place.longitude)
             .map { "\($0.rises ? "sunrise" : "sunset") \($0.date.formatted(Clock.short(zone)))" }
-        // The small widget has no room for the sunrise, nor for the weekday, which its date tells anyway.
+        // The small widget has no room for the sunrise. No weekday on any row: the date already tells the day.
         let detail = (style == .compact ? [ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
         let text = VStack(alignment: .leading, spacing: -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(city.name).font(.system(size: sizes.name, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
                 Spacer(minLength: 5)
-                if let weekday, style != .compact {
-                    Text(weekday).font(.system(size: sizes.time * 0.72, weight: .semibold)).foregroundStyle(scheme.grey)
-                        .fixedSize().layoutPriority(1).padding(.trailing, 5)
-                }
                 Text(clock(date, in: zone, size: sizes.time))
                     .font(.system(size: sizes.time, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
             }
