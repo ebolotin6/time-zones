@@ -1,0 +1,38 @@
+import SwiftUI
+import WidgetKit
+
+struct Provider: TimelineProvider {
+    func placeholder(in context: Context) -> Entry { Entry(date: .now, cities: Cities.defaults) }
+
+    func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
+        completion(Entry(date: .now, cities: Store.cities))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
+        let now = Date.now, cities = Store.cities
+        // 75 minutes of entries, refreshed after 45: a refresh up to half an hour late still shows the right
+        // time, and the copy macOS stores (about 50 KB a minute at medium size) stays small.
+        let entries = Clock.timeline(now: now).map { Entry(date: $0, cities: cities) }
+        completion(Timeline(entries: entries, policy: .after(now + 0.75 * Clock.hour)))
+    }
+}
+
+struct Root: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: Entry
+
+    var body: some View { WidgetView(entry: entry, family: family) }
+}
+
+@main
+struct TimeZonesWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "TimeZones", provider: Provider()) { entry in
+            Root(entry: entry).containerBackground(.fill.tertiary, for: .widget)
+        }
+        .configurationDisplayName("Time Zones")
+        .description("The exact time in your cities, with each city\u{2019}s day and night.")
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .contentMarginsDisabled() // the view sets its own, tighter margins
+    }
+}
