@@ -27,6 +27,12 @@ private func mark(_ date: Date, in zone: TimeZone, size: CGFloat, half: Bool) ->
     return AttributedString(text.filter(\.isNumber)) + suffix
 }
 
+/// The date there as MM/DD/YYYY.
+private func calendarDate(_ date: Date, in zone: TimeZone) -> String {
+    date.formatted(Date.VerbatimFormatStyle(format: "\(month: .twoDigits)/\(day: .twoDigits)/\(year: .defaultDigits)",
+                                            timeZone: zone, calendar: Calendar(identifier: .gregorian)))
+}
+
 /// The weekday there, when it is not the same day as here.
 private func otherDay(_ date: Date, in zone: TimeZone) -> String? {
     var there = Calendar.current
@@ -146,8 +152,16 @@ struct CityRow: View {
                 Text(clock(date, in: zone, size: big))
                     .font(.system(size: big, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
             }
-            Text(detail).font(.system(size: style == .stacked ? 14 : 12)).foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.8)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(detail).font(.system(size: style == .stacked ? 14 : 12)).foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                // Only the rows with the bar underneath have room for the date.
+                if style == .stacked {
+                    Spacer(minLength: 0)
+                    Text(calendarDate(date, in: zone)).font(.system(size: 12).monospacedDigit()).foregroundStyle(.tertiary)
+                        .fixedSize()
+                }
+            }
         }
         Group {
             switch style {
@@ -166,7 +180,7 @@ struct CityRow: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([city.name, time(date, in: zone), day, ahead, sun].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([city.name, time(date, in: zone), day, style == .stacked ? calendarDate(date, in: zone) : nil, ahead, sun].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
