@@ -56,7 +56,7 @@ struct Editor: View {
                     }
                 }
             }
-            Text("To add the widget, right-click the desktop and choose Edit Widgets. Small and medium show 4 cities, the larger sizes 8.")
+            Text("To add the widget, right-click the desktop and choose Edit Widgets. Small and medium show 4 cities, large 5, extra large 8.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(12)
         }

@@ -90,7 +90,8 @@ struct SkyBar: View {
     private static let inset = label * 1.15
     /// From the top of the time's capitals (a capital is 0.7 of its font's size) down to the bar,
     /// and on down to the bottom of the hours.
-    private static let barTop = readingSize * 0.7 + 4, ink = barTop + thick + 5 + label * 0.7
+    private static let barTop = readingSize * 0.7 + 4
+    static let ink = barTop + thick + 5 + label * 0.7
     /// The height the bar needs with its two lines of text.
     static let height = ink + 5
     /// The width at which five named hours fit side by side.
@@ -182,7 +183,11 @@ struct SkyBar: View {
 struct CityRow: View {
     /// The small widget; the bar beside the text; the bar under the text.
     enum Style {
-        case compact, side, stacked, grand // grand: stacked with larger type, where a row has the height for it. The bar stays: 13 named hours fill its width already.
+        /// dense, stacked, grand: the bar under the text with every hour named, in three sizes of type for
+        /// the height a row has. The bar itself never shrinks or grows: 13 named hours fill its width.
+        case compact, side, dense, stacked, grand
+
+        var under: Bool { self == .dense || self == .stacked || self == .grand }
 
         /// Type sizes, and the most height a row takes. Names and times are the largest at which "Johannesburg"
         /// and "12:50 PM" fit side by side; next to a bar the time gives room to the bar's own time.
@@ -191,14 +196,15 @@ struct CityRow: View {
             switch self {
             case .compact: (15.5, 15.5 * 1.1, 12, DateLabel.small, 76)
             case .side: (20, 20 * 0.95, 12, nil, 56)
+            case .dense: (18, 18 * 0.95, 11.5, DateLabel.small, 70)
             case .stacked: (24, 24 * 0.95, 14, 12, 104)
             case .grand: (32, 32 * 0.95, 16, 13.5, 173)
             }
         }
     }
 
-    /// The least heights at which the bar fits under the text, and at which the larger type fits too.
-    static let stackedHeight: CGFloat = 81, grandHeight: CGFloat = 110
+    /// The least heights at which the bar fits under the text, in each of its three sizes of type.
+    static let denseHeight: CGFloat = 65.5, stackedHeight: CGFloat = 81, grandHeight: CGFloat = 110
 
     @Environment(\.colorScheme) private var scheme
     let city: City
@@ -213,7 +219,7 @@ struct CityRow: View {
             .map { "\($0.rises ? "sunrise" : "sunset") \($0.date.formatted(Clock.short(zone)))" }
         // The small widget has no room for the sunrise. No weekday on any row: the date already tells the day.
         let detail = (style == .compact ? [ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
-        let text = VStack(alignment: .leading, spacing: -3) {
+        let text = VStack(alignment: .leading, spacing: style == .dense ? -4 : -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(city.name).font(.system(size: sizes.name, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
                 Spacer(minLength: 5)
@@ -245,10 +251,12 @@ struct CityRow: View {
                     text
                     SkyBar(city: city, date: date, reading: now, dated: day, wide: false).frame(width: SkyBar.sideWidth)
                 }
-            case .stacked, .grand:
-                VStack(spacing: -1) {
+            case .dense, .stacked, .grand:
+                // The tightest rows drop the bar's own margin: the line above it has no letters that hang low.
+                VStack(spacing: style == .dense ? 0 : -1) {
                     text
-                    SkyBar(city: city, date: date, reading: now, dated: nil, wide: true).frame(height: SkyBar.height)
+                    SkyBar(city: city, date: date, reading: now, dated: nil, wide: true)
+                        .frame(height: style == .dense ? SkyBar.ink : SkyBar.height)
                 }
             }
         }
@@ -262,9 +270,9 @@ struct WidgetView: View {
     let family: WidgetFamily
 
     var body: some View {
-        let small = family == .systemSmall
-        // No more cities than can keep every label: a bar without its marks explains nothing.
-        let cities = Array(entry.cities.prefix(small || family == .systemMedium ? 4 : 8))
+        let small = family == .systemSmall, medium = family == .systemMedium
+        // No more cities than can keep the bar under each one with every hour named: the bars and their hours are the point.
+        let cities = Array(entry.cities.prefix(small || medium ? 4 : family == .systemLarge ? 5 : 8))
         if cities.isEmpty {
             Text("Click to add cities").font(.callout).foregroundStyle(.secondary)
         } else {
@@ -272,7 +280,7 @@ struct WidgetView: View {
                 let share = box.size.height / Double(cities.count)
                 // The bar goes under the text wherever a row is tall enough for it, and the type grows where it can.
                 let style: CityRow.Style = small ? .compact : share >= CityRow.grandHeight ? .grand
-                    : share >= CityRow.stackedHeight ? .stacked : .side
+                    : share >= CityRow.stackedHeight ? .stacked : share >= CityRow.denseHeight ? .dense : .side
                 VStack(spacing: 0) {
                     ForEach(cities) { city in
                         // A few cities keep together in the middle instead of spreading over the whole widget.
@@ -281,7 +289,8 @@ struct WidgetView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, small ? 8 : 10).padding(.vertical, small ? 8 : 6)
+            // A row's text starts lower in its line than its hour labels end, so less room on top evens the two edges.
+            .padding(.horizontal, small ? 8 : 10).padding(.top, small ? 8 : medium ? 6 : 4).padding(.bottom, medium ? 6 : 8)
         }
     }
 }
