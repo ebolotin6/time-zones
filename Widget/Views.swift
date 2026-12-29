@@ -101,7 +101,7 @@ private func sky(_ elevation: Double, dark: Bool) -> CGColor {
 /// A day's sky as a picture one pixel tall, stretched to the bar. A picture, so that it keeps its colours
 /// where macOS draws the rest of the widget in one tint.
 private func strip(_ sun: [(at: Double, elevation: Double)], dark: Bool) -> CGImage? {
-    let width = 480, space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let width = 120, space = CGColorSpace(name: CGColorSpace.sRGB)!
     guard let context = CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
           let gradient = CGGradient(colorsSpace: space, colors: sun.map { sky($0.elevation, dark: dark) } as CFArray,
