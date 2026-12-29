@@ -182,7 +182,7 @@ struct SkyBar: View {
 struct CityRow: View {
     /// The small widget; the bar beside the text; the bar under the text.
     enum Style {
-        case compact, side, stacked
+        case compact, side, stacked, grand // grand: stacked with larger type, where a row has the height for it. The bar stays: 13 named hours fill its width already.
 
         /// Type sizes, and the most height a row takes. Names and times are the largest at which "Johannesburg"
         /// and "12:50 PM" fit side by side; next to a bar the time gives room to the bar's own time.
@@ -192,12 +192,13 @@ struct CityRow: View {
             case .compact: (15.5, 15.5 * 1.1, 12, DateLabel.small, 76)
             case .side: (20, 20 * 0.95, 12, nil, 56)
             case .stacked: (24, 24 * 0.95, 14, 12, 104)
+            case .grand: (32, 32 * 0.95, 16, 13.5, 173)
             }
         }
     }
 
-    /// The least height at which the bar fits under the text.
-    static let stackedHeight: CGFloat = 81
+    /// The least heights at which the bar fits under the text, and at which the larger type fits too.
+    static let stackedHeight: CGFloat = 81, grandHeight: CGFloat = 110
 
     @Environment(\.colorScheme) private var scheme
     let city: City
@@ -244,7 +245,7 @@ struct CityRow: View {
                     text
                     SkyBar(city: city, date: date, reading: now, dated: day, wide: false).frame(width: SkyBar.sideWidth)
                 }
-            case .stacked:
+            case .stacked, .grand:
                 VStack(spacing: -1) {
                     text
                     SkyBar(city: city, date: date, reading: now, dated: nil, wide: true).frame(height: SkyBar.height)
@@ -263,18 +264,25 @@ struct WidgetView: View {
     var body: some View {
         let small = family == .systemSmall
         // No more cities than can keep every label: a bar without its marks explains nothing.
-        let cities = Array(entry.cities.prefix(family == .systemLarge ? 8 : 4))
+        let cities = Array(entry.cities.prefix(small || family == .systemMedium ? 4 : 8))
+        // The wide full size is two large widgets side by side: a second column once the first is full.
+        let columns = family == .systemExtraLarge && cities.count > 4 ? 2 : 1, rows = (cities.count + columns - 1) / columns
         if cities.isEmpty {
             Text("Click to add cities").font(.callout).foregroundStyle(.secondary)
         } else {
             GeometryReader { box in
-                let share = box.size.height / Double(cities.count)
-                // The bar goes under the text wherever a row is tall enough for it.
-                let style: CityRow.Style = small ? .compact : share >= CityRow.stackedHeight ? .stacked : .side
-                VStack(spacing: 0) {
-                    ForEach(cities) { city in
-                        // A few cities keep together in the middle instead of spreading over the whole widget.
-                        CityRow(city: city, date: entry.date, style: style).frame(height: min(share, style.sizes.row))
+                let share = box.size.height / Double(rows)
+                // The bar goes under the text wherever a row is tall enough for it, and the type grows where it can.
+                let style: CityRow.Style = small ? .compact : share >= CityRow.grandHeight ? .grand
+                    : share >= CityRow.stackedHeight ? .stacked : .side
+                HStack(alignment: .top, spacing: 16) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        VStack(spacing: 0) {
+                            ForEach(cities.dropFirst(column * rows).prefix(rows)) { city in
+                                // A few cities keep together in the middle instead of spreading over the whole widget.
+                                CityRow(city: city, date: entry.date, style: style).frame(height: min(share, style.sizes.row))
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
