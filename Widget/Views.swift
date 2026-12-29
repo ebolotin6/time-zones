@@ -45,15 +45,41 @@ private extension ColorScheme {
 /// A city's date, bold and blue wherever it appears.
 private struct DateLabel: View {
     static let small: CGFloat = 9.5
+    private static var pictures: [String: CGImage] = [:]
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.widgetRenderingMode) private var mode
     let text: String
     let size: CGFloat
 
     var body: some View {
         // System blue is too pale for small type on a light widget.
-        Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
+        let label = Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
             .foregroundStyle(scheme == .light ? Color(red: 0, green: 0.39, blue: 0.85) : .blue).fixedSize()
+        if mode == .accented, let picture = picture(of: label) {
+            Image(decorative: picture, scale: 2).fullColour
+        } else {
+            label
+        }
+    }
+
+    /// The same words as a picture, made once for each date.
+    private func picture(of label: some View) -> CGImage? {
+        let key = "\(text) \(size) \(scheme)"
+        if Self.pictures[key] == nil {
+            let renderer = ImageRenderer(content: label)
+            renderer.scale = 2
+            if Self.pictures.count > 64 { Self.pictures.removeAll() }
+            Self.pictures[key] = renderer.cgImage
+        }
+        return Self.pictures[key]
+    }
+}
+
+private extension Image {
+    /// Behind other windows macOS draws a desktop widget in one tint, and lets only pictures keep their colours.
+    @ViewBuilder var fullColour: some View {
+        if #available(macOS 15, *) { widgetAccentedRenderingMode(.fullColor) } else { self }
     }
 }
 
@@ -62,14 +88,26 @@ private struct DateLabel: View {
 private let glowBelow = 12.0, glowAbove = 10.0
 
 /// The sky for the sun's height in degrees: dark blue night, an orange glow near the horizon, light blue day.
-private func sky(_ elevation: Double, dark: Bool) -> Color {
+private func sky(_ elevation: Double, dark: Bool) -> CGColor {
     // Night is lifted a little on a dark widget, or the ends of the bar sink into it.
     let night = dark ? (0.20, 0.30, 0.64) : (0.13, 0.20, 0.46), glow = (0.98, 0.60, 0.26), day = (0.47, 0.76, 0.98)
-    func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ t: Double) -> Color {
-        Color(red: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t)
+    func mix(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ t: Double) -> CGColor {
+        CGColor(srgbRed: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t, alpha: 1)
     }
     if elevation < Sun.horizon { return mix(night, glow, max(0, 1 - (Sun.horizon - elevation) / glowBelow)) }
     return mix(glow, day, min(1, (elevation - Sun.horizon) / glowAbove))
+}
+
+/// A day's sky as a picture one pixel tall, stretched to the bar. A picture, so that it keeps its colours
+/// where macOS draws the rest of the widget in one tint.
+private func strip(_ sun: [(at: Double, elevation: Double)], dark: Bool) -> CGImage? {
+    let width = 480, space = CGColorSpace(name: CGColorSpace.sRGB)!
+    guard let context = CGContext(data: nil, width: width, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+          let gradient = CGGradient(colorsSpace: space, colors: sun.map { sky($0.elevation, dark: dark) } as CFArray,
+                                    locations: sun.map { CGFloat($0.at) }) else { return nil }
+    context.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: width, y: 0), options: [])
+    return context.makeImage()
 }
 
 /// One city's day from midnight to midnight as sky colours. A white dot sits at that city's
@@ -78,7 +116,7 @@ struct SkyBar: View {
     /// What holds all day for one city: the sun's height across the day, and the hour marks.
     private struct Day {
         let start: Date, length: TimeInterval
-        let sun: [(at: Double, elevation: Double)]
+        let sky: (light: CGImage?, dark: CGImage?)
         let marks: [(at: Double, label: AttributedString?)]
     }
 
@@ -129,7 +167,8 @@ struct SkyBar: View {
                 return (at: moment.timeIntervalSince(interval.start) / interval.duration,
                         label: named ? mark(moment, in: city.timeZone, half: !wide || hour % 12 == 0) : nil)
             }
-            day = Day(start: interval.start, length: interval.duration, sun: sun, marks: marks)
+            day = Day(start: interval.start, length: interval.duration,
+                      sky: (strip(sun, dark: false), strip(sun, dark: true)), marks: marks)
             if Self.days.count > 64 { Self.days.removeAll() } // yesterday's days are never asked for again
             Self.days[key] = day
         }
@@ -159,11 +198,12 @@ struct SkyBar: View {
                         .offset(y: line + (Self.readingSize - DateLabel.small) * 0.95) // on the time's baseline
                 }
             }
-            Capsule()
-                .fill(LinearGradient(stops: day.sun.map { Gradient.Stop(color: sky($0.elevation, dark: dark), location: $0.at) },
-                                     startPoint: .leading, endPoint: .trailing))
-                .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.4 : 0), lineWidth: 0.5)) // only the dark widget needs an edge
-                .frame(width: bar, height: Self.thick).position(x: width / 2, y: middle)
+            if let sky = dark ? day.sky.dark : day.sky.light {
+                Image(decorative: sky, scale: 1).resizable().fullColour
+                    .frame(width: bar, height: Self.thick).clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(dark ? 0.4 : 0), lineWidth: 0.5)) // only the dark widget needs an edge
+                    .position(x: width / 2, y: middle)
+            }
             Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1))
                 .frame(width: Self.thick + 5, height: Self.thick + 5).position(x: x(now), y: middle)
             Path { ticks in
