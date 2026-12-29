@@ -19,8 +19,10 @@ xcodebuild -project TimeZones.xcodeproj -scheme TimeZones -configuration Release
 
 APP="$HOME/Applications/Time Zones.app"
 pkill -x "Time Zones" || true
-pkill -x TimeZonesWidget || true # or macOS keeps running the old widget
 rm -rf "$APP"
+# Stopped only once its files are gone: macOS restarts a placed widget at once, and an old copy
+# restarted from the old files would answer for the new build (wrong list of sizes, old look).
+pkill -x TimeZonesWidget || true
 cp -R "$BUILD/Build/Products/Release/Time Zones.app" "$APP"
 open "$APP" # launching once registers the widget with macOS
 sleep 2
