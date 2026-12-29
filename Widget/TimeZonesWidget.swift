@@ -32,7 +32,7 @@ struct TimeZonesWidget: Widget {
         }
         .configurationDisplayName("Time Zones")
         .description("The exact time in your cities, with each city\u{2019}s day and night.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge, .systemExtraLargePortrait])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLargePortrait])
         .contentMarginsDisabled() // the view sets its own, tighter margins
     }
 }

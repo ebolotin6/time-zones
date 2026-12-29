@@ -265,24 +265,18 @@ struct WidgetView: View {
         let small = family == .systemSmall
         // No more cities than can keep every label: a bar without its marks explains nothing.
         let cities = Array(entry.cities.prefix(small || family == .systemMedium ? 4 : 8))
-        // The wide full size is two large widgets side by side: a second column once the first is full.
-        let columns = family == .systemExtraLarge && cities.count > 4 ? 2 : 1, rows = (cities.count + columns - 1) / columns
         if cities.isEmpty {
             Text("Click to add cities").font(.callout).foregroundStyle(.secondary)
         } else {
             GeometryReader { box in
-                let share = box.size.height / Double(rows)
+                let share = box.size.height / Double(cities.count)
                 // The bar goes under the text wherever a row is tall enough for it, and the type grows where it can.
                 let style: CityRow.Style = small ? .compact : share >= CityRow.grandHeight ? .grand
                     : share >= CityRow.stackedHeight ? .stacked : .side
-                HStack(alignment: .top, spacing: 16) {
-                    ForEach(0..<columns, id: \.self) { column in
-                        VStack(spacing: 0) {
-                            ForEach(cities.dropFirst(column * rows).prefix(rows)) { city in
-                                // A few cities keep together in the middle instead of spreading over the whole widget.
-                                CityRow(city: city, date: entry.date, style: style).frame(height: min(share, style.sizes.row))
-                            }
-                        }
+                VStack(spacing: 0) {
+                    ForEach(cities) { city in
+                        // A few cities keep together in the middle instead of spreading over the whole widget.
+                        CityRow(city: city, date: entry.date, style: style).frame(height: min(share, style.sizes.row))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
