@@ -26,13 +26,19 @@ struct Root: View {
 
 @main
 struct TimeZonesWidget: Widget {
+    private var families: [WidgetFamily] {
+        // The tall full size came with macOS 27. The wide one is left out on purpose.
+        if #available(macOS 27, *) { return [.systemSmall, .systemMedium, .systemLarge, .systemExtraLargePortrait] }
+        return [.systemSmall, .systemMedium, .systemLarge]
+    }
+
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TimeZones", provider: Provider()) { entry in
             Root(entry: entry).containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Time Zones")
         .description("The exact time in your cities, with each city\u{2019}s day and night.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLargePortrait])
+        .supportedFamilies(families)
         .contentMarginsDisabled() // the view sets its own, tighter margins
     }
 }
