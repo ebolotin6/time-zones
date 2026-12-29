@@ -25,7 +25,8 @@ for pass in 1 2; do
   rm -rf "$APP"
   pkill -x TimeZonesWidget || true # after its files are gone, or macOS restarts the old widget at once
   cp -R "$BUILD/Build/Products/Release/Time Zones.app" "$APP"
-  open "$APP" # launching once registers the widget with macOS
+  # Registers the widget with macOS without opening the app's window.
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP"
   sleep 2
 done
 pluginkit -m -v -i local.timezones.widget | grep -q "$APP" || echo "warning: macOS has not registered the widget from $APP"
