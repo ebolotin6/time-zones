@@ -25,6 +25,8 @@ struct Editor: View {
                     if query.isEmpty {
                         ForEach($cities) { $city in
                             HStack {
+                                Image(systemName: "line.3.horizontal").foregroundStyle(.tertiary)
+                                    .help("Drag to change the order").accessibilityHidden(true)
                                 TextField("Name", text: $city.name).textFieldStyle(.plain)
                                 Text(context.date.formatted(Clock.short(city.timeZone))).foregroundStyle(.secondary).monospacedDigit()
                                 Button { moveUp(city) } label: {
@@ -56,7 +58,7 @@ struct Editor: View {
                     }
                 }
             }
-            Text("To add the widget, right-click the desktop and choose Edit Widgets. Small and medium show 4 cities, large 5, extra large 8.")
+            Text("Drag a city up or down to change its place; the widget follows at once. Small and medium show the first 4 cities, large 5, extra large 8. To add the widget, right-click the desktop and choose Edit Widgets.")
                 .font(.footnote).foregroundStyle(.secondary)
                 .padding(12)
         }
