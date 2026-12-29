@@ -6,14 +6,18 @@ struct Entry: TimelineEntry {
     let cities: [City]
 }
 
-/// The time with a smaller AM/PM, so the digits stand out.
-private func clock(_ date: Date, in zone: TimeZone, size: CGFloat) -> AttributedString {
+/// A time cut in three: up to its minute's last digit, that digit, and the rest. `small` sets AM/PM in a
+/// smaller size, so the digits stand out.
+private func time(_ date: Date, in zone: TimeZone, small: CGFloat? = nil) -> [AttributedString] {
     var text = date.formatted(Clock.short(zone).attributed)
-    for run in text.runs where run.dateField == .amPM {
-        text[run.range].font = .system(size: size * 0.6, weight: .semibold)
+    if let small {
+        for run in text.runs where run.dateField == .amPM { text[run.range].font = .system(size: small, weight: .semibold) }
     }
+    let cut = Clock.cut(text)
     text.dateField = nil // the field tags have done their job; without them the stored text is two runs, not five
-    return text
+    guard let cut else { return [text] }
+    let digit = text.index(text.startIndex, offsetByCharacters: cut), rest = text.index(digit, offsetByCharacters: 1)
+    return [text[..<digit], text[digit..<rest], text[rest...]].map { AttributedString($0) }.filter { !$0.characters.isEmpty }
 }
 
 /// The hour for a mark under a bar: "6", or "6AM" with a small AM/PM. Built from the formatter's own fields,
@@ -42,59 +46,122 @@ private extension ColorScheme {
     var grey: AnyShapeStyle { self == .light ? AnyShapeStyle(.primary.opacity(0.62)) : AnyShapeStyle(.secondary) }
 }
 
+/// A picture of a view, with the room the view takes and how far down its first line of text sits.
+private struct Made {
+    let picture: CGImage?
+    var size = CGSize.zero
+    var baseline: CGFloat = 0
+}
+
 /// Pictures already made, by what they show.
-private var pictures: [String: CGImage] = [:]
+private var pictures: [String: Made] = [:]
 /// Pixels to a point in a picture, and the margin around it for whatever a view draws past its own edges.
 private let pictureScale: CGFloat = 2, bleed: CGFloat = 3 // shortcut: 2 is sharp on today's Mac screens, raise it if a denser one appears
 
-/// In its one-tint style macOS strips every colour from a desktop widget except a picture's.
-/// So there a view gives its place to a picture of itself, laid out exactly as it was.
+/// A view as a picture of itself, placed as the view would be. Everything the widget writes is drawn this way:
+/// macOS stores a picture once but a text again for every minute, style and appearance, and refuses a widget
+/// that stores too much (it then shows grey blocks); and in its one-tint style only a picture keeps its colours.
+/// One picture is made for each key and appearance, and used wherever those come round.
 private struct Pictured<Content: View>: View {
-    @Environment(\.widgetRenderingMode) private var mode
     @Environment(\.colorScheme) private var scheme
-    let key: String? // what the view shows, where that stays from minute to minute and its picture is worth keeping
+    let key: String
+    var size: CGSize? // the room to draw it in, where that is not its own
+    var narrows = false // gives way when there is no room for it, as a text that shrinks does
     let content: Content
 
     var body: some View {
-        if mode == .accented {
-            content.hidden().overlay {
-                GeometryReader { box in
-                    if let picture = picture(box.size) {
-                        Image(decorative: picture, scale: pictureScale).fullColour.offset(x: -bleed, y: -bleed)
-                    } else {
-                        content.frame(width: box.size.width, height: box.size.height) // one tint beats nothing
+        let made = made
+        if let picture = made.picture {
+            let size = made.size
+            if narrows {
+                Color.clear.frame(maxWidth: size.width).frame(height: size.height)
+                    .overlay {
+                        GeometryReader { box in
+                            let scale = box.size.width / size.width
+                            Image(decorative: picture, scale: pictureScale).resizable().fullColour
+                                .frame(width: (size.width + bleed * 2) * scale, height: (size.height + bleed * 2) * scale)
+                                .position(x: box.size.width / 2, y: size.height / 2)
+                        }
                     }
-                }
+                    .alignmentGuide(.firstTextBaseline) { $0.height / 2 + (made.baseline - size.height / 2) * $0.width / size.width }
+            } else {
+                // The picture is larger than this frame by its margin, and sits centred on it.
+                Image(decorative: picture, scale: pictureScale).fullColour.frame(width: size.width, height: size.height)
+                    .alignmentGuide(.firstTextBaseline) { _ in made.baseline }
             }
         } else {
-            content
+            content // drawn plainly beats not drawn
         }
     }
 
-    private func picture(_ size: CGSize) -> CGImage? {
-        let key = key.map { "\($0) \(size) \(scheme)" }
-        if let key, let known = pictures[key] { return known }
-        let renderer = ImageRenderer(content: content.frame(width: size.width, height: size.height).padding(bleed)
-            .environment(\.colorScheme, scheme))
-        renderer.scale = pictureScale
-        let picture = renderer.cgImage
-        if let key {
-            if pictures.count > 128 { pictures.removeAll() }
-            pictures[key] = picture
+    private var made: Made {
+        let key = "\(key) \(size.map { "\($0)" } ?? "") \(scheme)"
+        if let known = pictures[key] { return known }
+        var measure = Made(picture: nil, size: size ?? .zero)
+        // A stack that lines its content up by the baseline asks the content where that is.
+        let sized = HStack(alignment: .firstTextBaseline, spacing: 0) {
+            content.frame(width: size?.width, height: size?.height).alignmentGuide(.firstTextBaseline) {
+                measure.size = CGSize(width: $0.width, height: $0.height)
+                measure.baseline = $0[.firstTextBaseline]
+                return $0[.firstTextBaseline]
+            }
+            Color.clear.frame(width: 0, height: 0)
         }
-        return picture
+        let renderer = ImageRenderer(content: sized.padding(bleed).environment(\.colorScheme, scheme))
+        renderer.scale = pictureScale
+        let result = Made(picture: renderer.cgImage, size: measure.size, baseline: measure.baseline)
+        if pictures.count > 1000 { pictures.removeAll() } // one reload of the fullest widget makes about 700
+        pictures[key] = result
+        return result
     }
 }
 
 private extension View {
-    /// Keeps its colours in the one-tint style. `key` names what it shows, if that outlasts the minute.
-    func keepsColour(_ key: String? = nil) -> some View { Pictured(key: key, content: self) }
+    /// Draws the view as a picture of itself. `key` names what it shows.
+    func pictured(_ key: String, narrows: Bool = false) -> some View { Pictured(key: key, narrows: narrows, content: self) }
 }
 
 private extension Image {
     /// Marks a picture as one that keeps its colours in the one-tint style.
     @ViewBuilder var fullColour: some View {
         if #available(macOS 15, *) { widgetAccentedRenderingMode(.fullColor) } else { self }
+    }
+}
+
+/// A time in words, as three pictures laid over each other, one for each part of the time: the pictures come
+/// round again (ten digits, and a start that lasts ten minutes) where a picture of the whole would be new every
+/// minute in every city.
+private struct TimeText: View {
+    let parts: [AttributedString]
+    let size: CGFloat
+    let smallHalf: Bool // AM/PM is set smaller
+
+    init(_ date: Date, in zone: TimeZone, size: CGFloat, smallHalf: Bool = false) {
+        parts = time(date, in: zone, small: smallHalf ? size * 0.6 : nil)
+        self.size = size
+        self.smallHalf = smallHalf
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(parts.indices, id: \.self) { index in
+                // Every digit takes the same room, so a part's picture serves whatever digits the other parts hold.
+                let shape = parts.indices.map { other in
+                    String(parts[other].characters.map { other != index && $0.isNumber ? "0" : $0 })
+                }
+                Text(layer(index)).font(.system(size: size, weight: .semibold).monospacedDigit()).fixedSize()
+                    .pictured("time \(index) \(shape) \(size) \(smallHalf)")
+            }
+        }
+    }
+
+    /// The whole time, with only one part showing.
+    private func layer(_ index: Int) -> AttributedString {
+        parts.indices.reduce(into: AttributedString()) { text, other in
+            var part = parts[other]
+            if other != index { part.foregroundColor = .clear }
+            text.append(part)
+        }
     }
 }
 
@@ -110,7 +177,7 @@ private struct DateLabel: View {
         // System blue is too pale for small type on a light widget.
         Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
             .foregroundStyle(scheme == .light ? Color(red: 0, green: 0.39, blue: 0.85) : .blue).fixedSize()
-            .keepsColour("date \(text) \(size)")
+            .pictured("date \(text) \(size)")
     }
 }
 
@@ -171,12 +238,12 @@ struct SkyBar: View {
     @Environment(\.colorScheme) private var scheme
     private let day: Day
     let now: Double // 0 at the start of the city's day, 1 at its end
-    let reading: String // the city's current time, shown over the dot
+    private let reading: TimeText // the city's current time, shown over the dot
     let dated: String? // the city's date, where the row's text has no room for it
 
     /// `wide`: across the whole widget, with room to name every tick.
-    init(city: City, date: Date, reading: String, dated: String?, wide: Bool) {
-        self.reading = reading
+    init(city: City, date: Date, dated: String?, wide: Bool) {
+        reading = TimeText(date, in: city.timeZone, size: Self.readingSize)
         self.dated = dated
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = city.timeZone
@@ -218,8 +285,7 @@ struct SkyBar: View {
                 Color.clear
                 // The date takes the end of the line the dot is not under; the time keeps clear of its width and a gap.
                 let reserve: CGFloat = dated == nil ? 0 : 63, late = now > 0.5
-                Text(reading).font(.system(size: Self.readingSize, weight: .semibold).monospacedDigit()).fixedSize()
-                    .keepsColour()
+                reading
                     .alignmentGuide(.leading) { size in
                         -min(max(x(now) - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
                     }
@@ -237,8 +303,8 @@ struct SkyBar: View {
                     .position(x: width / 2, y: middle)
             }
             Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1))
-                .frame(width: Self.thick + 5, height: Self.thick + 5).keepsColour("dot").position(x: x(now), y: middle)
-            ZStack {
+                .frame(width: Self.thick + 5, height: Self.thick + 5).pictured("dot").position(x: x(now), y: middle)
+            Pictured(key: "hours \(day.hours)", size: box.size, content: ZStack {
                 Path { ticks in
                     for mark in day.marks { ticks.addRect(CGRect(x: x(mark.at) - 0.5, y: under + 1, width: 1, height: mark.label == nil ? 2 : 3)) }
                 }
@@ -249,8 +315,7 @@ struct SkyBar: View {
                             .position(x: x(day.marks[index].at), y: under + 5 + Self.label * 0.36)
                     }
                 }
-            }
-            .keepsColour("hours \(day.hours)")
+            })
         }
     }
 }
@@ -294,16 +359,15 @@ struct CityRow: View {
         let detail = (style == .compact ? [ahead] : [ahead, sun]).compactMap { $0 }.joined(separator: " · ")
         let text = VStack(alignment: .leading, spacing: style == .dense ? -4 : -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(city.name).font(.system(size: sizes.name, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
-                    .keepsColour("name \(city.name) \(sizes.name)")
+                Text(city.name).font(.system(size: sizes.name, weight: .medium)).fixedSize()
+                    .pictured("name \(city.name) \(sizes.name)", narrows: true)
                 Spacer(minLength: 5)
-                Text(clock(date, in: zone, size: sizes.time))
-                    .font(.system(size: sizes.time, weight: .semibold).monospacedDigit()).fixedSize()
-                    .keepsColour().layoutPriority(1) // the name gives way, never the time
+                TimeText(date, in: zone, size: sizes.time, smallHalf: true)
+                    .layoutPriority(1) // the name gives way, never the time
             }
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(detail).font(.system(size: sizes.detail)).foregroundStyle(scheme.grey)
-                    .lineLimit(1).minimumScaleFactor(0.7).keepsColour("detail \(detail) \(sizes.detail)")
+                    .fixedSize().pictured("detail \(detail) \(sizes.detail)", narrows: true)
                 if let size = sizes.date {
                     Spacer(minLength: 4)
                     DateLabel(text: day, size: size)
@@ -317,20 +381,20 @@ struct CityRow: View {
                 ViewThatFits(in: .vertical) {
                     VStack(spacing: 2) {
                         text
-                        SkyBar(city: city, date: date, reading: now, dated: nil, wide: false).frame(height: SkyBar.height)
+                        SkyBar(city: city, date: date, dated: nil, wide: false).frame(height: SkyBar.height)
                     }
                     text
                 }
             case .side:
                 HStack(spacing: 6) {
                     text
-                    SkyBar(city: city, date: date, reading: now, dated: day, wide: false).frame(width: SkyBar.sideWidth)
+                    SkyBar(city: city, date: date, dated: day, wide: false).frame(width: SkyBar.sideWidth)
                 }
             case .dense, .stacked, .grand:
                 // The tightest rows drop the bar's own margin: the line above it has no letters that hang low.
                 VStack(spacing: style == .dense ? 0 : -1) {
                     text
-                    SkyBar(city: city, date: date, reading: now, dated: nil, wide: true)
+                    SkyBar(city: city, date: date, dated: nil, wide: true)
                         .frame(height: style == .dense ? SkyBar.ink : SkyBar.height)
                 }
             }

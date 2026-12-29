@@ -14,6 +14,12 @@ enum Clock {
         Date.FormatStyle(date: .omitted, time: .shortened, timeZone: zone)
     }
 
+    /// How many characters of a time come before its minute's last digit, the only one that changes every minute.
+    static func cut(_ time: AttributedString) -> Int? {
+        guard let minute = time.runs.last(where: { $0.dateField == .minute })?.range else { return nil }
+        return time.characters.distance(from: time.startIndex, to: minute.upperBound) - 1
+    }
+
     /// "9 hours ahead", "2 hours behind", "5.5 hours ahead" or "same time", from a difference in seconds.
     static func difference(_ seconds: Int) -> String {
         guard seconds != 0 else { return "same time" }

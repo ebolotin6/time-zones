@@ -23,6 +23,10 @@ enum Check {
         precondition(Cities.all.allSatisfy { abs($0.latitude) <= 90 && abs($0.longitude) <= 180 })
         precondition(City(name: "Abu Dhabi", zone: "Asia/Dubai").coordinate.latitude == 24.45) // saved before coordinates
 
+        // The cut in a time falls on the last digit of its minute
+        let time = utc("2026-12-25T21:05:00").formatted(Clock.short(.gmt).locale(Locale(identifier: "en_US")).attributed)
+        precondition(Clock.cut(time).map { Array(time.characters)[$0] } == "5" && String(time.characters).hasPrefix("9:05"))
+
         // Sun: next sunrise and sunset on 25 December 2026 against published times, within 3 minutes
         func sun(_ name: String, from start: String, rises: Bool, at expected: String) {
             let place = Cities.all.first { $0.name == name }!

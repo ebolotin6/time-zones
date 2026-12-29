@@ -8,7 +8,7 @@ BUILD=$(mktemp -d)
 trap 'rm -rf "$BUILD" TimeZones.xcodeproj' EXIT
 export TMPDIR="$BUILD" # keeps every temporary file inside the folder that is deleted
 
-swiftc -parse-as-library Shared/Cities.swift Shared/Clock.swift Shared/Sun.swift check.swift -o "$BUILD/check" -module-cache-path "$BUILD/modules"
+swiftc -parse-as-library Shared/Cities.swift Shared/Clock.swift Shared/Sun.swift check.swift -target "$(uname -m)-apple-macos14.0" -o "$BUILD/check" -module-cache-path "$BUILD/modules"
 "$BUILD/check"
 
 xcodegen -q

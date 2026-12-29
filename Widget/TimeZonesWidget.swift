@@ -10,10 +10,13 @@ struct Provider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         let now = Date.now, cities = Store.cities
-        // 75 minutes of entries, refreshed after 45: a refresh up to half an hour late still shows the right
-        // time, and the copy macOS stores (about 50 KB a minute at medium size) stays small.
-        let entries = Clock.timeline(now: now).map { Entry(date: $0, cities: cities) }
-        completion(Timeline(entries: entries, policy: .after(now + 0.75 * Clock.hour)))
+        // 75 minutes of entries, refreshed after 45: a refresh up to half an hour late still shows the right time.
+        // macOS stores every minute of every city (the tall size with five: 8 MB) and shows grey blocks in place
+        // of a widget that stores too much: 9 MB is known to pass and 22 MB to fail. So more than five cities
+        // get fewer minutes each, and what is stored never grows past the five-city figure.
+        let minutes = 75 * 5 / max(5, min(cities.count, 8))
+        let entries = Clock.timeline(now: now, minutes: minutes).map { Entry(date: $0, cities: cities) }
+        completion(Timeline(entries: entries, policy: .after(now + Double(minutes) * 0.6 * 60)))
     }
 }
 
