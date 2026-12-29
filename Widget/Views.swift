@@ -42,44 +42,75 @@ private extension ColorScheme {
     var grey: AnyShapeStyle { self == .light ? AnyShapeStyle(.primary.opacity(0.62)) : AnyShapeStyle(.secondary) }
 }
 
+/// Pictures already made, by what they show.
+private var pictures: [String: CGImage] = [:]
+/// Pixels to a point in a picture, and the margin around it for whatever a view draws past its own edges.
+private let pictureScale: CGFloat = 2, bleed: CGFloat = 3 // shortcut: 2 is sharp on today's Mac screens, raise it if a denser one appears
+
+/// In its one-tint style macOS strips every colour from a desktop widget except a picture's.
+/// So there a view gives its place to a picture of itself, laid out exactly as it was.
+private struct Pictured<Content: View>: View {
+    @Environment(\.widgetRenderingMode) private var mode
+    @Environment(\.colorScheme) private var scheme
+    let key: String? // what the view shows, where that stays from minute to minute and its picture is worth keeping
+    let content: Content
+
+    var body: some View {
+        if mode == .accented {
+            content.hidden().overlay {
+                GeometryReader { box in
+                    if let picture = picture(box.size) {
+                        Image(decorative: picture, scale: pictureScale).fullColour.offset(x: -bleed, y: -bleed)
+                    } else {
+                        content.frame(width: box.size.width, height: box.size.height) // one tint beats nothing
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func picture(_ size: CGSize) -> CGImage? {
+        let key = key.map { "\($0) \(size) \(scheme)" }
+        if let key, let known = pictures[key] { return known }
+        let renderer = ImageRenderer(content: content.frame(width: size.width, height: size.height).padding(bleed)
+            .environment(\.colorScheme, scheme))
+        renderer.scale = pictureScale
+        let picture = renderer.cgImage
+        if let key {
+            if pictures.count > 128 { pictures.removeAll() }
+            pictures[key] = picture
+        }
+        return picture
+    }
+}
+
+private extension View {
+    /// Keeps its colours in the one-tint style. `key` names what it shows, if that outlasts the minute.
+    func keepsColour(_ key: String? = nil) -> some View { Pictured(key: key, content: self) }
+}
+
+private extension Image {
+    /// Marks a picture as one that keeps its colours in the one-tint style.
+    @ViewBuilder var fullColour: some View {
+        if #available(macOS 15, *) { widgetAccentedRenderingMode(.fullColor) } else { self }
+    }
+}
+
 /// A city's date, bold and blue wherever it appears.
 private struct DateLabel: View {
     static let small: CGFloat = 9.5
-    private static var pictures: [String: CGImage] = [:]
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.widgetRenderingMode) private var mode
     let text: String
     let size: CGFloat
 
     var body: some View {
         // System blue is too pale for small type on a light widget.
-        let label = Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
+        Text(text).font(.system(size: size, weight: .bold).monospacedDigit())
             .foregroundStyle(scheme == .light ? Color(red: 0, green: 0.39, blue: 0.85) : .blue).fixedSize()
-        if mode == .accented, let picture = picture(of: label) {
-            Image(decorative: picture, scale: 2).fullColour
-        } else {
-            label
-        }
-    }
-
-    /// The same words as a picture, made once for each date.
-    private func picture(of label: some View) -> CGImage? {
-        let key = "\(text) \(size) \(scheme)"
-        if Self.pictures[key] == nil {
-            let renderer = ImageRenderer(content: label)
-            renderer.scale = 2
-            if Self.pictures.count > 64 { Self.pictures.removeAll() }
-            Self.pictures[key] = renderer.cgImage
-        }
-        return Self.pictures[key]
-    }
-}
-
-private extension Image {
-    /// Behind other windows macOS draws a desktop widget in one tint, and lets only pictures keep their colours.
-    @ViewBuilder var fullColour: some View {
-        if #available(macOS 15, *) { widgetAccentedRenderingMode(.fullColor) } else { self }
+            .keepsColour("date \(text) \(size)")
     }
 }
 
@@ -113,11 +144,13 @@ private func strip(_ sun: [(at: Double, elevation: Double)], dark: Bool) -> CGIm
 /// One city's day from midnight to midnight as sky colours. A white dot sits at that city's
 /// current time and carries it in words; a tick every two hours runs underneath.
 struct SkyBar: View {
-    /// What holds all day for one city: the sun's height across the day, and the hour marks.
+    /// What holds all day for one city: its sky as a picture, light and dark, and the hour marks.
     private struct Day {
         let start: Date, length: TimeInterval
         let sky: (light: CGImage?, dark: CGImage?)
         let marks: [(at: Double, label: AttributedString?)]
+        /// The marks in words, to tell one day's scale from another's.
+        let hours: String
     }
 
     /// Every minute of a timeline asks for the same day again, so each day is worked out once.
@@ -152,13 +185,10 @@ struct SkyBar: View {
         if let known = Self.days[key] {
             day = known
         } else {
-            let heights = (0...48).map {
-                Sun.elevation(at: interval.start + interval.duration * Double($0) / 48, latitude: place.latitude, longitude: place.longitude)
+            let sun = (0...48).map { step in
+                let at = Double(step) / 48
+                return (at: at, elevation: Sun.elevation(at: interval.start + interval.duration * at, latitude: place.latitude, longitude: place.longitude))
             }
-            // Full night is one colour and so is full day: a stop between two like itself adds nothing but stored bytes.
-            func flat(_ step: Int) -> Int { heights[step] < Sun.horizon - glowBelow ? -1 : heights[step] > Sun.horizon + glowAbove ? 1 : 0 }
-            let sun = (0...48).filter { $0 == 0 || $0 == 48 || flat($0) == 0 || flat($0 - 1) != flat($0) || flat($0 + 1) != flat($0) }
-                .map { (at: Double($0) / 48, elevation: heights[$0]) }
             // Marks sit at real clock hours, so they stay right on days when the clocks change; the words follow the 12/24-hour setting.
             let marks = stride(from: 0, through: 24, by: 2).map { hour in
                 let moment = hour == 24 ? interval.end : calendar.date(bySettingHour: hour, minute: 0, second: 0, of: interval.start) ?? interval.start
@@ -168,7 +198,8 @@ struct SkyBar: View {
                         label: named ? mark(moment, in: city.timeZone, half: !wide || hour % 12 == 0) : nil)
             }
             day = Day(start: interval.start, length: interval.duration,
-                      sky: (strip(sun, dark: false), strip(sun, dark: true)), marks: marks)
+                      sky: (strip(sun, dark: false), strip(sun, dark: true)), marks: marks,
+                      hours: marks.map { "\($0.at)\($0.label.map { String($0.characters) } ?? "")" }.joined())
             if Self.days.count > 64 { Self.days.removeAll() } // yesterday's days are never asked for again
             Self.days[key] = day
         }
@@ -188,6 +219,7 @@ struct SkyBar: View {
                 // The date takes the end of the line the dot is not under; the time keeps clear of its width and a gap.
                 let reserve: CGFloat = dated == nil ? 0 : 63, late = now > 0.5
                 Text(reading).font(.system(size: Self.readingSize, weight: .semibold).monospacedDigit()).fixedSize()
+                    .keepsColour()
                     .alignmentGuide(.leading) { size in
                         -min(max(x(now) - size.width / 2, late ? reserve : 0), width - (late ? 0 : reserve) - size.width)
                     }
@@ -205,17 +237,20 @@ struct SkyBar: View {
                     .position(x: width / 2, y: middle)
             }
             Circle().fill(.white).overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1))
-                .frame(width: Self.thick + 5, height: Self.thick + 5).position(x: x(now), y: middle)
-            Path { ticks in
-                for mark in day.marks { ticks.addRect(CGRect(x: x(mark.at) - 0.5, y: under + 1, width: 1, height: mark.label == nil ? 2 : 3)) }
-            }
-            .fill(scheme.grey)
-            ForEach(day.marks.indices, id: \.self) { index in
-                if let name = day.marks[index].label {
-                    Text(name).font(.system(size: Self.label, weight: .medium)).foregroundStyle(scheme.grey).fixedSize()
-                        .position(x: x(day.marks[index].at), y: under + 5 + Self.label * 0.36)
+                .frame(width: Self.thick + 5, height: Self.thick + 5).keepsColour("dot").position(x: x(now), y: middle)
+            ZStack {
+                Path { ticks in
+                    for mark in day.marks { ticks.addRect(CGRect(x: x(mark.at) - 0.5, y: under + 1, width: 1, height: mark.label == nil ? 2 : 3)) }
+                }
+                .fill(scheme.grey)
+                ForEach(day.marks.indices, id: \.self) { index in
+                    if let name = day.marks[index].label {
+                        Text(name).font(.system(size: Self.label, weight: .medium)).foregroundStyle(scheme.grey).fixedSize()
+                            .position(x: x(day.marks[index].at), y: under + 5 + Self.label * 0.36)
+                    }
                 }
             }
+            .keepsColour("hours \(day.hours)")
         }
     }
 }
@@ -226,8 +261,6 @@ struct CityRow: View {
         /// dense, stacked, grand: the bar under the text with every hour named, in three sizes of type for
         /// the height a row has. The bar itself never shrinks or grows: 13 named hours fill its width.
         case compact, side, dense, stacked, grand
-
-        var under: Bool { self == .dense || self == .stacked || self == .grand }
 
         /// Type sizes, and the most height a row takes. Names and times are the largest at which "Johannesburg"
         /// and "12:50 PM" fit side by side; next to a bar the time gives room to the bar's own time.
@@ -262,13 +295,15 @@ struct CityRow: View {
         let text = VStack(alignment: .leading, spacing: style == .dense ? -4 : -3) {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(city.name).font(.system(size: sizes.name, weight: .medium)).lineLimit(1).minimumScaleFactor(0.45)
+                    .keepsColour("name \(city.name) \(sizes.name)")
                 Spacer(minLength: 5)
                 Text(clock(date, in: zone, size: sizes.time))
-                    .font(.system(size: sizes.time, weight: .semibold).monospacedDigit()).fixedSize().layoutPriority(1) // the name gives way, never the time
+                    .font(.system(size: sizes.time, weight: .semibold).monospacedDigit()).fixedSize()
+                    .keepsColour().layoutPriority(1) // the name gives way, never the time
             }
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(detail).font(.system(size: sizes.detail)).foregroundStyle(scheme.grey)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .lineLimit(1).minimumScaleFactor(0.7).keepsColour("detail \(detail) \(sizes.detail)")
                 if let size = sizes.date {
                     Spacer(minLength: 4)
                     DateLabel(text: day, size: size)
